@@ -135,6 +135,15 @@ class OpfAcOptions(BaseModel):
         "where its marginal value meets the AC LMP, within [0, p_mw], at its own power factor. "
         "False keeps every load fixed, like solve_dc_opf.",
     )
+    load_shed_cost: float | None = Field(
+        default=None,
+        gt=0.0,
+        description="solve_ac_opf only (ADR-035): value of lost load, $/MWh. Every load with no "
+        "bid may be served anywhere in [0, p_mw], at its own power factor, and every MW it is "
+        "not served costs this much, so no bus price can exceed it and a network that cannot "
+        "carry its load at AC physics serves what it can. None keeps every such load fixed. "
+        "penalty is raised to twice this where it is lower.",
+    )
 
 
 @dataclass(frozen=True)

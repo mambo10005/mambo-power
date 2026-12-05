@@ -583,11 +583,26 @@ def solve_ac_opf(net: Network, options: OpfAcOptions | None = None) -> OpfAcResu
         from mambo_power.market.nodal import load_bid_coeffs  # market imports opf: lazily
 
         bid_coeffs, pwl_bids = load_bid_coeffs(net, arr)
+    bid_idxs = set(bid_coeffs) | set(pwl_bids)
+    shed_idxs: list[int] = []
+    if opts.load_shed_cost is not None:
+        # shedding is a flat bid at VOLL over [0, p_mw] (ADR-035): the machinery of ADR-030
+        for i in range(len(arr.load_ids)):
+            if i not in bid_idxs and arr.load_p_max_pu[i] > 0.0:
+                bid_coeffs[i] = (0.0, opts.load_shed_cost, 0.0)
+                shed_idxs.append(i)
     elastic_idxs = sorted(set(bid_coeffs) | set(pwl_bids))
+    # the merit function is an exact penalty only above every multiplier, and a bus price can
+    # reach VOLL: a penalty at or below it makes the trust region collapse (ADR-035)
+    solver_options = (
+        opts.model_copy(update={"penalty": max(opts.penalty, 2.0 * opts.load_shed_cost)})
+        if opts.load_shed_cost is not None
+        else opts
+    )
     solution = ac_opf(
         arr,
         cost_coeffs,
-        opts,
+        solver_options,
         v_min_pu=v_min,
         v_max_pu=v_max,
         pwl_costs=pwl_costs or None,
@@ -627,6 +642,9 @@ def solve_ac_opf(net: Network, options: OpfAcOptions | None = None) -> OpfAcResu
     ]
     served = arr.load_p_max_pu * base
     served[elastic_idxs] = solution.demand_dispatch_mw
+    shed = np.zeros(len(arr.load_ids))
+    shed[shed_idxs] = np.maximum(arr.load_p_max_pu[shed_idxs] * base - served[shed_idxs], 0.0)
+    shed_cost = (opts.load_shed_cost or 0.0) * float(np.sum(shed))
     bound_dual = np.zeros(len(arr.load_ids))
     bound_dual[elastic_idxs] = duals.demand_bound
     with np.errstate(divide="ignore", invalid="ignore"):
@@ -637,8 +655,9 @@ def solve_ac_opf(net: Network, options: OpfAcOptions | None = None) -> OpfAcResu
             bus=arr.bus_ids[int(arr.load_bus[i])],
             p_mw=float(served[i]),
             q_mvar=float(served[i] * pf_ratio[i]) if served[i] != 0.0 else 0.0,
-            elastic=i in elastic_idxs,
+            elastic=i in bid_idxs,
             bound_dual=float(bound_dual[i]),
+            shed_mw=float(shed[i]),
         )
         for i, load_id in enumerate(arr.load_ids)
     ]
@@ -690,8 +709,11 @@ def solve_ac_opf(net: Network, options: OpfAcOptions | None = None) -> OpfAcResu
         message=None,
         iterations=solution.iterations,
         objective_cost=solution.objective_cost,
-        demand_value=solution.demand_value,
+        demand_value=solution.demand_value
+        - (opts.load_shed_cost or 0.0) * float(np.sum(served[shed_idxs])),
         losses_mw=losses_mw,
+        shed_mw=float(np.sum(shed)),
+        shed_cost=shed_cost,
         max_mismatch_pu=solution.max_mismatch_pu,
         generators=generators,
         loads=loads,

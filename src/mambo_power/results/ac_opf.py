@@ -34,6 +34,12 @@ class AcLoadDispatchResult(_Row):
         description="Elastic load only: reduced cost of its [0, p_mw] bound, $/MWh — the gap "
         "between its marginal bid value and the bus LMP when pinned; 0 otherwise.",
     )
+    shed_mw: float = Field(
+        default=0.0,
+        ge=0.0,
+        description="With options.load_shed_cost (ADR-035): the load's nominal p_mw less its "
+        "served p_mw, MW; 0 for a bid load and without shedding.",
+    )
 
 
 class AcGenDispatchResult(_Row):
@@ -122,6 +128,15 @@ class OpfAcResult(BaseModel):
     )
     losses_mw: float = Field(
         default=0.0, description="Total active losses, MW: generation minus load at the optimum."
+    )
+    shed_mw: float = Field(
+        default=0.0, ge=0.0, description="Total load shed, MW (ADR-035); 0 without load_shed_cost."
+    )
+    shed_cost: float = Field(
+        default=0.0,
+        ge=0.0,
+        description="load_shed_cost × shed_mw, $/h (ADR-035): what the unserved load is charged "
+        "at, reported beside objective_cost and not inside it.",
     )
     max_mismatch_pu: float = Field(
         default=0.0, description="Largest nodal power mismatch at the final point, pu."

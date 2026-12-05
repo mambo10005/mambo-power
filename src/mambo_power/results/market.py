@@ -129,6 +129,14 @@ class MarketNodalAcResult(BaseModel):
         default=0.0, description="Bid value of the demand served by the bid loads, $/h."
     )
     losses_mw: float = Field(default=0.0, description="Generation minus served demand, MW.")
+    shed_mw: float = Field(
+        default=0.0, ge=0.0, description="Total load shed, MW (ADR-035); 0 without load_shed_cost."
+    )
+    shed_cost: float = Field(
+        default=0.0,
+        ge=0.0,
+        description="load_shed_cost × shed_mw, $/h (ADR-035), beside objective_cost, not in it.",
+    )
     generators: list[AcGenDispatchResult] = Field(default_factory=list)
     loads: list[AcLoadDispatchResult] = Field(default_factory=list)
     buses: list[BusLmpAcResult] = Field(default_factory=list)

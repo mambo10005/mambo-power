@@ -1,6 +1,6 @@
 # Examples
 
-Sixteen runnable scripts live under `examples/` in the repository. Each one is self-contained,
+Seventeen runnable scripts live under `examples/` in the repository. Each one is self-contained,
 reads only the bundled cases through `mambo_power.cases`, prints a short deterministic summary
 and exits 0 in about a second. They are executed on every push — by
 `tests/unit/test_examples_run.py` inside the test matrix and by the dedicated `examples` CI job —
@@ -33,6 +33,7 @@ python examples/02_ac_power_flow.py
 | [`14_scopf.py`](#14-security-constrained-opf) | `opf.solve_scopf`: the cheapest dispatch no single outage can overload, what it costs, which contingencies bind, the confirming `contingency.n1`; corrective redispatch with emergency ratings | [Security-constrained OPF](../manual/scopf.md) |
 | [`15_unit_commitment.py`](#15-unit-commitment) | `market.solve_multiperiod` with `unit_commitment=True`: start-up costs, minimum outputs, minimum down times, a spinning-reserve requirement, when a cheap unit is worth starting, prices with the commitment fixed | [Multiperiod market › Unit commitment](../manual/multiperiod.md#unit-commitment) |
 | [`16_ac_opf.py`](#16-ac-optimal-power-flow) | `opf.solve_ac_opf` beside `solve_dc_opf`: losses, reactive dispatch, voltage bands, AC LMPs that vary with no limit binding | [AC-OPF](../manual/ac-opf.md) |
+| [`17_load_shedding_ac.py`](#17-load-shedding-at-ac-physics) | `OpfAcOptions(load_shed_cost=VOLL)` on a stressed case14: the priced answer where the plain AC-OPF has none, VOLL as a design knob, the AC nodal market settling what was served | [AC-OPF](../manual/ac-opf.md#load-shedding), [Market](../manual/market.md) |
 
 ## 1. Load and validate
 
@@ -228,6 +229,19 @@ a 4.5 $/MWh spread across the network with no branch limit binding, where the DC
 
 ``` { .python }
 --8<-- "examples/16_ac_opf.py"
+```
+
+## 17. Load shedding at AC physics
+
+case14 at 1.6× demand has no AC-feasible point: the plain AC-OPF stops at its iteration limit.
+With `OpfAcOptions(load_shed_cost=1000.0)` it serves all but 9.96 MW — all of it shed at
+`bus-13`, the corner of the network the lines cannot reach — and prices that at $9,957/h of
+exposure beside $14,136/h of generation. The sweep shows VOLL as a design knob: at $35 it is
+cheaper to shed 242 MW than run the dear units, at $100 and above the shedding settles near 10
+MW and only the bus prices follow VOLL. The nodal market settles just the served 404 MW.
+
+``` { .python }
+--8<-- "examples/17_load_shedding_ac.py"
 ```
 
 ## Conventions for examples

@@ -1515,6 +1515,48 @@ row cannot express.
 **Consequences.** `CorrectiveActionResult.outage_kind` gains `"pair"` and `outage_ids`;
 `ScopfSolution.corrected_outages` entries become 3-tuples.
 
+## ADR-035 — AC load shedding is a flat bid at VOLL on the loads with no bid
+
+**Status:** accepted 2026-12-05.
+
+**Context.** A stressed network can have no AC-feasible point at its full load — a corridor
+rating, a voltage band — and the AC-OPF reports "IterationLimit" or "Infeasible", which tells
+the operator nothing about how much load to drop or what it costs. The DC SCOPF already prices
+this (ADR-033); the AC-OPF and the AC nodal market (ADR-030, ADR-031) have the machinery — an
+elastic load served at its own power factor, its bid in the objective — but only for loads that
+carry a bid.
+
+**Decision.** `OpfAcOptions.load_shed_cost` (VOLL, $/MWh).
+
+1. **Shedding is a bid.** Every load with no bid and positive `p_mw` gets the linear bid
+   `VOLL · P` over `[0, p_mw]`, so it is an elastic load of ADR-030: served at its own power
+   factor, in the balance rows, in the objective as `−VOLL · P`. No new column type, no new
+   solver path; a bid load keeps its own bid and is never shed.
+2. **Reported beside the cost.** `shed_mw` per load and in total, `shed_cost = VOLL × Σ shed`,
+   and `demand_value` over the real bids only — the VOLL value of the served loads is taken out
+   of it, so the welfare identity of ADR-030 reads the same with and without shedding.
+3. **The penalty follows VOLL.** The merit function of the trust-region loop is an exact penalty
+   only above every multiplier; a price can reach VOLL, and at `penalty <= VOLL` the loop
+   collapses on a feasible point. `solve_ac_opf` runs with `max(penalty, 2 · VOLL)` and records
+   the options as passed.
+4. **Settled at what was served.** `market.nodal_ac` settles `p_d` at the AC LMP; the shed MW
+   pay nothing and `shed_cost` is exposure, as in ADR-033 not a cash flow.
+
+**Consequences.**
+
+1. **A bus price is at most VOLL** where load is shed there; it is below it when serving the MW
+   also needs reactive support the network prices, since the P-balance dual prices the MW with
+   its Q.
+2. **Shedding is per load, not per bus**, as in the AC-OPF's load rows; a bus with several loads
+   sheds each independently, and the LP picks which.
+3. **Not probability-weighted and not contingent:** this is the base case's shedding; the
+   security-constrained AC formulation does not exist.
+
+*Rejected:* a dedicated shed column per bus (a second balance-row term for what a bid already
+is); a fixed large penalty instead of VOLL (no price, no design knob); scaling VOLL into the
+penalty only where it exceeds it silently (the collapse it avoids is a real failure, so the
+rule is stated).
+
 ## Wave M2 semantic decisions
 
 Two behaviours M1 deferred were settled for M2 (ratified 2026-08-21).

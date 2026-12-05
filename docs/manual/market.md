@@ -324,6 +324,18 @@ cent; the AC market prices delivery — 35 $/MWh at the slack end, 39 at the far
 far loads take less than their bids would buy at the DC price, and the operator is left holding
 273 $/h of loss rent.
 
+### Shedding in the AC market
+
+`MarketNodalAcOptions(opf=OpfAcOptions(load_shed_cost=VOLL))`
+([ADR-035](../design/decisions.md)) carries the AC-OPF's [load shedding](ac-opf.md#load-shedding)
+into the market: loads with no bid may go unserved at `VOLL` $/MWh. `MarketNodalAcResult` gains
+`shed_mw` and `shed_cost` and each load row its `shed_mw`. Settlement is of what was *served* —
+a load pays its AC LMP for `p_mw`, the shed MW pay nothing — so `total_load_payment` falls with
+the shedding while `merchandising_surplus` is still the loss and congestion rent between the two
+sides; `shed_cost` is the operator's exposure at `VOLL`, not a cash flow. The DC market has no
+counterpart: its clearing is an LP that is infeasible only when no dispatch covers the load, and a
+bid is how a DC load says what it is worth.
+
 ## Jobs API
 
 `market.nodal` is a registered [jobs](jobs.md) kind: `jobs.run(jobs.SolveRequest(kind=

@@ -111,6 +111,8 @@ def solve_nodal_ac(
         objective_cost=ac.objective_cost,
         demand_value=ac.demand_value,
         losses_mw=ac.losses_mw,
+        shed_mw=ac.shed_mw,
+        shed_cost=ac.shed_cost,
         generators=ac.generators,
         loads=ac.loads,
         buses=buses,

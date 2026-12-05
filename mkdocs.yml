@@ -123,6 +123,7 @@ nav:
       - 3. A nodal market: tutorials/03-nodal-market.ipynb
       - 4. Where next: tutorials/04-where-next.ipynb
       - 5. Security and commitment: tutorials/05-security-and-commitment.ipynb
+      - 6. Load shedding at AC physics: tutorials/06-load-shedding-at-ac-physics.ipynb
   - Manual:
       - Network model: manual/model.md
       - File formats: manual/formats.md

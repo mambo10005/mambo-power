@@ -219,9 +219,55 @@ checks welfare, served demand and LMPs against pandapower's `runopp` with the bi
 sign-flipped `sgen`s (the DC nodal market's oracle convention), and the unit tier against the
 SLSQP hand case with the demand added to its decision vector.
 
+### Load shedding
+
+`OpfAcOptions(load_shed_cost=VOLL)` ([ADR-035](../design/decisions.md)) lets every load *without*
+a bid be served anywhere in \([0, p_\text{mw}]\), at its own power factor, with each MW not
+served costing `VOLL` dollars an hour. It is the elastic machinery above with a flat bid of `VOLL`
+per MW, so a stressed network that has no AC-feasible point at its full load stops being
+infeasible and gets a priced answer instead, and a bus price can never exceed `VOLL` (the
+marginal MW is at worst a shed one). Three things differ from a bid:
+
+- **The report.** A shed load has `elastic=False` and a `shed_mw` (nominal `p_mw` less the
+  served `p_mw`); `OpfAcResult.shed_mw` is the total and `shed_cost` is `VOLL ×` that total,
+  reported *beside* `objective_cost`, not inside it, and `demand_value` still counts only the
+  real bids. A bid load keeps its own bid and is never shed.
+- **The price at a shed bus** is the P-balance dual, which prices serving a MW *with its
+  reactive power*: it equals `VOLL` only where reactive support is free, and is below it where
+  the network also pays to serve the Q that comes with the MW.
+- **The penalty.** The merit function is an exact penalty only above every multiplier, and a
+  price can reach `VOLL`; `solve_ac_opf` raises `penalty` to `2 × VOLL` where it is lower (the
+  options in the provenance are the ones you passed).
+
+case14 at 1.6× demand, which the plain AC-OPF cannot solve:
+
+```python
+net = cases.load("derived/case14_rated")
+for load in net.loads:
+    load.p_mw *= 1.6
+    load.q_mvar *= 1.6
+print(opf.solve_ac_opf(net).status)
+ac = opf.solve_ac_opf(net, opf.OpfAcOptions(load_shed_cost=1000.0))
+print(ac.status, f"{ac.shed_mw:.2f} MW shed, {ac.shed_cost:.2f} $/h at VOLL")
+print([(ld.id, round(ld.shed_mw, 2)) for ld in ac.loads if ld.shed_mw > 1e-3])
+```
+
+```text
+IterationLimit
+Optimal 9.96 MW shed, 9956.81 $/h at VOLL
+[('load-13', 9.96)]
+```
+
+The shed MW are at `bus-13`, the corner the lines cannot reach. `VOLL` is also a design knob:
+below the dear units' marginal cost it is cheaper to shed than to run them (at 35 $/MWh the same
+case sheds 242 MW), above it the shedding settles near the 10 MW the network genuinely cannot
+deliver and only the prices follow `VOLL`. The worked sweep is
+[`17_load_shedding_ac.py`](../examples/index.md#17-load-shedding-at-ac-physics) and the
+[tutorial](../tutorials/06-load-shedding-at-ac-physics.ipynb).
+
 ## Scope
 
 Single period, polynomial or convex piecewise-linear costs, apparent-power limits at the normal
-rating, angle-difference limits, elastic demand. Not modelled: reactive costs, a
+rating, angle-difference limits, elastic demand, load shedding. Not modelled: reactive costs, a
 security-constrained AC formulation, and a reference that re-slacks when the slack unit hits a
 bound (the slack's own active bound is enforced; a residual beyond it is reported as a mismatch).
