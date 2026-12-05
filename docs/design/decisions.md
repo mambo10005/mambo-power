@@ -1489,6 +1489,32 @@ builder, `CorrectiveRows.shed_cost` / `shed_max_mw`.
 the emergency rating is for); a shed cost on elastic demand (a bid load already has a price —
 `solve_scopf` takes no bids); probability weighting (see 2).
 
+## ADR-034 — Corrective N-2: a branch pair is corrected like a single outage, by opt-in
+
+**Status:** accepted 2026-12-05.
+
+**Context.** ADR-025 secures branch pairs preventively at the emergency rating, and ADR-033
+noted a corrective N-2 as a separate decision. A pair that leaves one corridor carrying the
+flow of three can be survivable for minutes and recoverable by redispatch, which a preventive
+row cannot express.
+
+**Decision.** `ScopfOptions.corrective_pairs` (requires `corrective` and `branch_pairs`).
+
+1. **The same block, keyed by the pair.** A corrected outage is `(kind, outage, outage2)`
+   (`scopf.CorrectedOutage`); a pair's block has its own dispatch columns, ramps, balance and
+   shed columns, and no lost unit.
+2. **Rows come from the generalised LODF.** The corrected flow of monitored `l` is
+   `f_l + w_i·f_i + w_j·f_j` at the corrected dispatch (plus the shed injection), held to the
+   normal rating; the sensitivities are `security_rows`'s pair rows.
+3. **Opt-in.** The immediate pair rows are unchanged; the correction adds the requirement of
+   returning under the normal rating within the ramps, so it can only raise cost (or make the
+   problem infeasible, which `load_shed_cost` then prices). Default off keeps ADR-025/033
+   results identical.
+4. **Confirmed by a re-solve** with both branches out, the redispatch and shedding written in.
+
+**Consequences.** `CorrectiveActionResult.outage_kind` gains `"pair"` and `outage_ids`;
+`ScopfSolution.corrected_outages` entries become 3-tuples.
+
 ## Wave M2 semantic decisions
 
 Two behaviours M1 deferred were settled for M2 (ratified 2026-08-21).

@@ -73,6 +73,9 @@ from mambo_power.opf.dc_opf import (
 
 FloatArray = npt.NDArray[np.float64]
 OutageKind = Literal["branch", "generator", "pair"]
+CorrectedOutage = tuple[OutageKind, int, int]
+"""``(kind, outage, outage2)`` of an outage with a corrected dispatch; ``outage2`` is the
+second branch of a pair and ``-1`` otherwise."""
 
 _OPTIMAL = "Optimal"
 ITERATION_LIMIT = "IterationLimit"
@@ -112,6 +115,12 @@ class ScopfOptions(BaseModel):
         "preventively, at the emergency rating; pairs that disconnect the network are not "
         "securable and are skipped as contingency.n2 skips them.",
     )
+    corrective_pairs: bool = Field(
+        default=False,
+        description="Also correct branch-pair outages (ADR-034): each pair that breaches the "
+        "normal rating at the base dispatch gets a corrected dispatch like a single outage. "
+        "Requires corrective and branch_pairs.",
+    )
     quadratic_segments: int = Field(
         default=16,
         ge=1,
@@ -129,9 +138,11 @@ class ScopfOptions(BaseModel):
     )
 
     @model_validator(mode="after")
-    def _shedding_is_corrective(self) -> ScopfOptions:
+    def _corrective_actions_need_corrective(self) -> ScopfOptions:
         if self.load_shed_cost is not None and not self.corrective:
             raise ValueError("load_shed_cost is a corrective action: it requires corrective=True")
+        if self.corrective_pairs and not (self.corrective and self.branch_pairs):
+            raise ValueError("corrective_pairs requires corrective=True and branch_pairs=True")
         return self
 
 
@@ -177,7 +188,7 @@ class ScopfSolution:
     post_contingency_flow_mw: FloatArray = field(default_factory=lambda: np.zeros(0))
     """Signed post-contingency flow of each constrained pair at the final dispatch, MW, aligned
     with ``contingencies``."""
-    corrected_outages: list[tuple[OutageKind, int]] = field(default_factory=list)
+    corrected_outages: list[CorrectedOutage] = field(default_factory=list)
     """The contingencies that have a corrected dispatch (ADR-021), one per
     :class:`~mambo_power.opf.dc_opf.CorrectiveRows` block, in block order; empty without
     ``options.corrective``."""
@@ -200,7 +211,7 @@ def corrective_rows(
     arr: NetworkArrays,
     ptdf_matrix: FloatArray,
     lodf_matrix: FloatArray,
-    outages: Sequence[tuple[OutageKind, int]],
+    outages: Sequence[CorrectedOutage],
     contingencies: Sequence[Contingency],
     ramp_up_mw: FloatArray,
     ramp_down_mw: FloatArray,
@@ -218,13 +229,12 @@ def corrective_rows(
         shed_cost=shed_cost,
         shed_max_mw=np.maximum(arr.p_load_pu * arr.base_mva, 0.0),
         lost_gen=np.array(
-            [outage if kind == "generator" else -1 for kind, outage in outages], dtype=np.int64
+            [outage if kind == "generator" else -1 for kind, outage, _ in outages],
+            dtype=np.int64,
         ),
         ramp_up_mw=ramp_up_mw,
         ramp_down_mw=ramp_down_mw,
-        block_of_row=np.array(
-            [block_index[(c.kind, c.outage)] for c in contingencies], dtype=np.int64
-        ),
+        block_of_row=np.array([block_index[_outage_of(c)] for c in contingencies], dtype=np.int64),
         bus_sensitivity=rows.bus_sensitivity,
         const_mw=rows.const_mw,
         rating_mw=(arr.rating_pu * arr.base_mva)[[c.monitored for c in contingencies]],
@@ -235,7 +245,7 @@ def _corrected_flows_mw(
     arr: NetworkArrays,
     ptdf_matrix: FloatArray,
     lodf_matrix: FloatArray,
-    outage: tuple[OutageKind, int],
+    outage: CorrectedOutage,
     dispatch_mw: FloatArray,
     shed_mw: FloatArray | None = None,
 ) -> FloatArray:
@@ -245,10 +255,18 @@ def _corrected_flows_mw(
     flows = dispatch_flows_mw(arr, dispatch_mw, ptdf_matrix)
     if shed_mw is not None and shed_mw.size:
         flows = flows + ptdf_matrix @ shed_mw
-    kind, k = outage
+    kind, k, k2 = outage
     if kind == "branch":
         flows = flows + lodf_matrix[:, k] * flows[k]
+    elif kind == "pair":
+        weights = pair_weights(lodf_matrix, k, k2)
+        assert weights is not None  # a pair the screen kept is never a cut set
+        flows = flows + weights[0] * flows[k] + weights[1] * flows[k2]
     return flows
+
+
+def _outage_of(c: Contingency) -> CorrectedOutage:
+    return (c.kind, c.outage, c.outage2)
 
 
 def security_rows(
@@ -382,7 +400,7 @@ def scopf_dc(
     constrained: list[Contingency] = []
     seen: set[Contingency] = set()
     security = security_rows(arr, ptdf_matrix, lodf_matrix, constrained)
-    outages: list[tuple[OutageKind, int]] = []
+    outages: list[CorrectedOutage] = []
     corrected: list[Contingency] = []
     corrected_seen: set[Contingency] = set()
     corrective: CorrectiveRows | None = None
@@ -401,9 +419,9 @@ def scopf_dc(
                     arr,
                     ptdf_matrix,
                     lodf_matrix,
-                    (c.kind, c.outage),
-                    solution.corrective_dispatch_mw[outages.index((c.kind, c.outage))],
-                    shed_of(solution, outages.index((c.kind, c.outage))),
+                    _outage_of(c),
+                    solution.corrective_dispatch_mw[outages.index(_outage_of(c))],
+                    shed_of(solution, outages.index(_outage_of(c))),
                 )[c.monitored]
                 for c in corrected
             ]
@@ -474,8 +492,21 @@ def scopf_dc(
                 ptdf_matrix=ptdf_matrix,
                 rating_mw=normal_rating_mw,
             )
-            for c in _flagged_pairs(normal_screen):
-                if (c.kind, c.outage) not in outages and c not in corrected_seen:
+            candidates = _flagged_pairs(normal_screen)
+            if options.corrective_pairs:
+                candidates.extend(
+                    _flagged_branch_pairs(
+                        screen_n2_flows(
+                            arr,
+                            dispatch_flows_mw(arr, solution.dispatch_mw, ptdf_matrix),
+                            ptdf_matrix=ptdf_matrix,
+                            lodf_matrix=lodf_matrix,
+                            rating_mw=normal_rating_mw,
+                        )
+                    )
+                )
+            for c in candidates:
+                if _outage_of(c) not in outages and c not in corrected_seen:
                     new_corrected.append(c)
             for b, outage in enumerate(outages):
                 flows = np.abs(
@@ -488,12 +519,12 @@ def scopf_dc(
                         shed_of(solution, b),
                     )
                 )
-                skip = outage[1] if outage[0] == "branch" else -1
+                skip = {outage[1], outage[2]} if outage[0] != "generator" else set()
                 for monitored in range(arr.n_branch):
-                    if monitored == skip:
+                    if monitored in skip:
                         continue
                     if flows[monitored] > normal_rating_mw[monitored] + VIOLATION_TOL_MVA:
-                        c = Contingency(outage[0], outage[1], monitored)
+                        c = Contingency(outage[0], outage[1], monitored, outage[2])
                         if c not in corrected_seen:
                             new_corrected.append(c)
         if not new and not new_corrected:
@@ -512,8 +543,8 @@ def scopf_dc(
         security = security_rows(arr, ptdf_matrix, lodf_matrix, constrained)
         if new_corrected:
             for c in new_corrected:
-                if (c.kind, c.outage) not in outages:
-                    outages.append((c.kind, c.outage))
+                if _outage_of(c) not in outages:
+                    outages.append(_outage_of(c))
             corrected.extend(new_corrected)
             corrected_seen.update(new_corrected)
             corrective = corrective_rows(

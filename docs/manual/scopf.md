@@ -177,6 +177,18 @@ With 10 MW ramps the other units cannot pick up a lost 40 MW unit, so the two ge
 outages shed what the ramps leave; the one branch outage that needed it sheds a fraction of a
 MW at the far end of the corridor.
 
+### Corrective pairs
+
+`ScopfOptions(corrective=True, branch_pairs=True, corrective_pairs=True)`
+([ADR-034](../design/decisions.md)) gives a branch pair the same corrective block a single outage
+gets: the immediate flow stays at the emergency rating (the preventive pair rows), and every pair
+whose flow breaches the *normal* rating gets a corrected dispatch, within the ramps, that brings it
+back. The corrected flow of a pair is `f_l + w_i·f_i + w_j·f_j` of the corrected dispatch with the
+generalised-LODF weights, so the row has the usual shape. With `load_shed_cost` a corrected pair
+may shed too, which makes an otherwise infeasible pair priced. Such a correction is reported with
+`outage_kind="pair"` and both ids in `outage_ids`. Without `corrective_pairs`, pairs are preventive
+only, as before.
+
 ## N-2 branch pairs
 
 `ScopfOptions(branch_pairs=True)` ([ADR-025](../design/decisions.md)) secures the dispatch

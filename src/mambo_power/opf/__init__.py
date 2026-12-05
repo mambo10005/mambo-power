@@ -57,7 +57,7 @@ from mambo_power.opf.multiperiod import (
     multiperiod_dc_opf,
 )
 from mambo_power.opf.redispatch import RedispatchSolution, redispatch_dc_opf
-from mambo_power.opf.scopf import ScopfOptions, ScopfSolution, scopf_dc
+from mambo_power.opf.scopf import CorrectedOutage, ScopfOptions, ScopfSolution, scopf_dc
 from mambo_power.opf.zonal import ZonalDuals, ZonalSolution, zonal_dc_opf
 from mambo_power.pf import dc as pfdc
 from mambo_power.pf import solve_ac
@@ -467,12 +467,13 @@ def _corrections(
     solution = secured.solution
     if secured.corrective is None or solution.duals is None:
         return []
-    rows_by_outage: dict[tuple[str, int], list[SecurityConstraintResult]] = {}
+    rows_by_outage: dict[CorrectedOutage, list[SecurityConstraintResult]] = {}
     for r, c in enumerate(secured.corrected_contingencies):
-        rows_by_outage.setdefault((c.kind, c.outage), []).append(
+        rows_by_outage.setdefault((c.kind, c.outage, c.outage2), []).append(
             SecurityConstraintResult(
                 outage_kind=c.kind,
-                outage_id=(arr.branch_ids if c.kind == "branch" else arr.gen_ids)[c.outage],
+                outage_id=(arr.gen_ids if c.kind == "generator" else arr.branch_ids)[c.outage],
+                outage_ids=_pair_ids(arr, c.outage, c.outage2) if c.kind == "pair" else [],
                 branch_id=arr.branch_ids[c.monitored],
                 rating_mva=float(secured.corrective.rating_mw[r]),
                 post_contingency_flow_mw=float(secured.corrected_flow_mw[r]),
@@ -480,12 +481,17 @@ def _corrections(
             )
         )
     out: list[CorrectiveActionResult] = []
-    for b, (kind, outage) in enumerate(secured.corrected_outages):
+    for b, (kind, outage, outage2) in enumerate(secured.corrected_outages):
         corrected = solution.corrective_dispatch_mw[b]
         shed = solution.corrective_shed_mw[b] if solution.corrective_shed_mw.size else None
-        outage_id = (arr.branch_ids if kind == "branch" else arr.gen_ids)[outage]
+        outage_id = (arr.gen_ids if kind == "generator" else arr.branch_ids)[outage]
         outaged = _dispatched_copy(net, arr, corrected, shed)
-        if kind == "branch":
+        if kind == "pair":
+            out_ids = _pair_ids(arr, outage, outage2)
+            for br in outaged.branches:
+                if br.id in out_ids:
+                    br.in_service = False
+        elif kind == "branch":
             next(br for br in outaged.branches if br.id == outage_id).in_service = False
         else:
             next(g for g in outaged.generators if g.id == outage_id).in_service = False
@@ -494,8 +500,9 @@ def _corrections(
         loading = flows / arr_k.rating_pu  # inf rating -> 0
         out.append(
             CorrectiveActionResult(
-                outage_kind="branch" if kind == "branch" else "generator",
+                outage_kind=kind,
                 outage_id=outage_id,
+                outage_ids=_pair_ids(arr, outage, outage2) if kind == "pair" else [],
                 redispatch=[
                     GenCorrectionResult(
                         id=gen_id,
@@ -504,13 +511,18 @@ def _corrections(
                     )
                     for i, gen_id in enumerate(arr.gen_ids)
                 ],
-                constraints=rows_by_outage.get((kind, outage), []),
+                constraints=rows_by_outage.get((kind, outage, outage2), []),
                 confirmed_max_loading=float(np.max(loading)) if loading.size else 0.0,
                 shed=_shed_rows(arr, shed),
                 shed_mw=float(np.sum(shed)) if shed is not None else 0.0,
             )
         )
     return out
+
+
+def _pair_ids(arr: NetworkArrays, i: int, j: int) -> list[str]:
+    """Both branch ids of a pair outage, in id order (the SecurityConstraintResult rule)."""
+    return sorted([arr.branch_ids[i], arr.branch_ids[j]])
 
 
 def _shed_rows(arr: NetworkArrays, shed: FloatArray | None) -> list[LoadShedResult]:

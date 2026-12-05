@@ -84,8 +84,16 @@ class CorrectiveActionResult(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
 
-    outage_kind: Literal["branch", "generator"] = Field(description="What is lost.")
-    outage_id: str = Field(description="Id of the outaged branch or generator.")
+    outage_kind: Literal["branch", "generator", "pair"] = Field(
+        description="What is lost: one branch, one generator, or a pair of branches (ADR-034)."
+    )
+    outage_id: str = Field(
+        description="Id of the outaged branch or generator; for a pair, the first branch."
+    )
+    outage_ids: list[str] = Field(
+        default_factory=list,
+        description="For a pair, both outaged branch ids, in id order; empty otherwise.",
+    )
     redispatch: list[GenCorrectionResult] = Field(
         description="Every generator's corrected output, generator order."
     )
